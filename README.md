@@ -53,6 +53,7 @@ It checks the project, fixes what is *your* fault, and **stops** if the server i
 | Site not loading | DNS not pointing yet | `dig prongo.your-domain.com` must show the VPS IP |
 | No HTTPS | Ports 80/443 closed, or Cloudflare proxy on | Open both; set Cloudflare to **DNS only** |
 | Deploy logs don't stream | `/v1` not reaching the API | `docker compose logs traefik`; the dashboard host must route `/v1` to the API |
+| API won't start, "password authentication failed" | `POSTGRES_PASSWORD` in `.env` was changed after the first start | Restore the old value, or change it in Postgres first (see Security) |
 | Deploy says "low on disk" | Server disk ≥ 80 % | Free disk space; this is **not** your code |
 | AI says `verdict: platform` | Server problem | Fix the server, then ask the AI to re-check |
 
@@ -119,6 +120,12 @@ attach your platform domain itself (the bare domain, `www`, other subdomains of 
   for *one trusted owner*; do **not** host untrusted users' code on this edition.
 - **The database is not reachable** from outside. Keep it that way: don't add a `ports:` entry.
 - **Keep `.env` private** (`chmod 600`, never commit). Losing it means losing access to encrypted secrets.
+- **Never change `POSTGRES_PASSWORD` after the first start.** Postgres only sets the password when it creates its data volume.
+  Editing it in `.env` later makes the API unable to log in to the database. To rotate it, change it inside Postgres first
+  (`docker compose exec postgres psql -U prongo -c "ALTER USER prongo PASSWORD '<new>'"`), then update `.env` and run
+  `docker compose up -d`.
+- **Never change `SECRET_ENCRYPTION_KEY`**, ever. Every stored project secret is encrypted with it and becomes unreadable
+  without the original. Back up `.env` together with the database.
 - **Cloudflare:** the orange-cloud proxy breaks certificate issuing and wildcard routing. Use **DNS only**.
 - **Updates:** read the [CHANGELOG](CHANGELOG.md) before moving versions, and take a backup first.
 
