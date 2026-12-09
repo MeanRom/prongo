@@ -1,0 +1,15 @@
+# Build the images from a source checkout instead of pulling them. Used by: ./install.sh --build
+# (run from self-hosting/ inside the full repo; the build context is the repo root).
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    image: prongo-api:local
+  dashboard:
+    build:
+      context: ..
+      dockerfile: apps/dashboard/Dockerfile
+      args:
+        NEXT_PUBLIC_FORKDEPLOY_API_URL: "" # relative: the browser calls /v1 on the dashboard host
+    image: prongo-dashboard:local

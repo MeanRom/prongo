@@ -1,0 +1,104 @@
+# Prongo self-hosted stack. Run ./install.sh: it writes .env (generated secrets) and starts this file.
+# Postgres is internal only: no published port, and its password never leaves .env, so you never touch the database.
+# Hosts: the dashboard lives on PRONGO_DASHBOARD_HOST (default prongo.<domain>); the bare domain and www
+# stay free for your own project. Deployed apps go on <service>-<project>.<domain>.
+#
+# Images come from PRONGO_IMAGE_REPO (default ghcr.io/meanrom) at PRONGO_VERSION. To build from a source
+# checkout instead: ./install.sh --build (adds docker-compose.build.yml).
+#
+# ponytail: DEPLOY_BACKEND=docker needs the Docker socket mounted into the API. Fine for a single trusted
+# owner (the self-hosted model); revisit if this flavour ever hosts untrusted tenants.
+
+name: prongo
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: prongo
+      POSTGRES_USER: prongo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./install.sh}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U prongo"]
+      interval: 5s
+      retries: 10
+    networks: [internal]
+
+  api:
+    image: ${PRONGO_IMAGE_REPO:-ghcr.io/meanrom}/prongo-api:${PRONGO_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://prongo:${POSTGRES_PASSWORD}@postgres:5432/prongo
+      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY}
+      FORGEJO_WEBHOOK_SECRET: ${FORGEJO_WEBHOOK_SECRET}
+      DASHBOARD_URL: https://${PRONGO_DASHBOARD_HOST:-prongo.${PRONGO_DOMAIN}}
+      DASHBOARD_HOST: ${PRONGO_DASHBOARD_HOST:-prongo.${PRONGO_DOMAIN}} # reserved: a project can never claim it
+      APPS_DOMAIN: ${PRONGO_DOMAIN}
+      DEPLOY_BACKEND: docker
+      SELF_HOSTED: "true" # enables the MCP endpoint at /mcp (set MCP_READONLY=true to drop write tools)
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [internal, traefik]
+    labels:
+      # The browser talks to the API on the dashboard host (relative /v1: nothing is baked into the image),
+      # and MCP clients use /mcp. Everything else on that host is the dashboard. Platform routers outrank
+      # any project's rule (Traefik's default priority is the rule length).
+      - traefik.enable=true
+      - traefik.http.routers.api.rule=Host(`${PRONGO_DASHBOARD_HOST:-prongo.${PRONGO_DOMAIN}}`) && (PathPrefix(`/v1`) || Path(`/mcp`))
+      - traefik.http.routers.api.priority=10001
+      - traefik.http.routers.api.entrypoints=websecure
+      - traefik.http.routers.api.tls.certresolver=le
+      - traefik.http.services.api.loadbalancer.server.port=8080
+
+  dashboard:
+    image: ${PRONGO_IMAGE_REPO:-ghcr.io/meanrom}/prongo-dashboard:${PRONGO_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      FORKDEPLOY_API_URL: http://api:8080
+      SELF_HOSTED: "true"
+      APP_DOMAIN: ${PRONGO_DOMAIN}
+      DASHBOARD_HOST: ${PRONGO_DASHBOARD_HOST:-prongo.${PRONGO_DOMAIN}}
+    depends_on: [api]
+    networks: [internal, traefik]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.dashboard.rule=Host(`${PRONGO_DASHBOARD_HOST:-prongo.${PRONGO_DOMAIN}}`)
+      - traefik.http.routers.dashboard.priority=10000
+      - traefik.http.routers.dashboard.entrypoints=websecure
+      - traefik.http.routers.dashboard.tls.certresolver=le
+      - traefik.http.services.dashboard.loadbalancer.server.port=3000
+
+  traefik:
+    image: traefik:v3.0
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=traefik
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL}
+      - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.le.acme.httpchallenge.entrypoint=web
+    ports: ["80:80", "443:443"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - certs:/letsencrypt
+    networks: [traefik]
+
+networks:
+  internal: # postgres lives only here
+  traefik:
+    name: traefik
+
+volumes:
+  db:
+  certs:
