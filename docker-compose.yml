@@ -38,6 +38,9 @@ services:
       DASHBOARD_HOST: ${PRONGO_DASHBOARD_HOST:-prongo.${PRONGO_DOMAIN}} # reserved: a project can never claim it
       APPS_DOMAIN: ${PRONGO_DOMAIN}
       DEPLOY_BACKEND: docker
+      # Optional: emailed password-reset codes via Resend. Without a key the code only appears in `docker compose logs api`.
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      MAIL_FROM: "${MAIL_FROM:-Prongo <onboarding@resend.dev>}"
       SELF_HOSTED: "true" # enables the MCP endpoint at /mcp (set MCP_READONLY=true to drop write tools)
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
